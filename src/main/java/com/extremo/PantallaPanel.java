@@ -1,5 +1,6 @@
 package com.extremo;
 
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -20,7 +21,7 @@ public class PantallaPanel extends Screen {
             String[] partes = botones[i].split("\\|");
             addRenderableWidget(Button.builder(Component.literal(partes[0]), b -> {
                 onClose();
-                minecraft.player.connection.sendCommand(partes[1]);
+                ClientPlayNetworking.send(new Accion(partes[1]));
             }).bounds(width / 2 - 100, height / 2 - 70 + i * 23, 200, 20).build());
         }
     }

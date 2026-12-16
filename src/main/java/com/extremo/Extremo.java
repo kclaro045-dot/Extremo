@@ -1,31 +1,21 @@
 package com.extremo;
 
 import com.google.gson.Gson;
-import com.mojang.brigadier.context.CommandContext;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.serialization.Codec;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
-import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.Commands;
-import net.minecraft.commands.arguments.IntegerArgument;
-import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.permissions.Permission;
-import net.minecraft.server.permissions.PermissionCheck;
-import net.minecraft.server.permissions.PermissionLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Mob;
@@ -36,6 +26,17 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+
+import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.item.CreativeModeTabs;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -60,6 +61,22 @@ public class Extremo implements ModInitializer {
             Identifier.fromNamespaceAndPath("extremo", "tienda"), b -> b.persistent(Codec.STRING));
     static final AttachmentType<Integer> SALDO = AttachmentRegistry.create(
             Identifier.fromNamespaceAndPath("extremo", "saldo"), b -> b.persistent(Codec.INT).copyOnDeath());
+
+    static final Item NUCLEO = item("nucleo"), VENDEDOR = item("vendedor"),
+            BANCO = item("banco"), CORREO = item("correo");
+
+    private static ResourceKey<Item> clave(String nombre) {
+        return ResourceKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath("extremo", nombre));
+    }
+
+    private static Item item(String nombre) {
+        ResourceKey<Item> k = clave(nombre);
+        return Registry.register(BuiltInRegistries.ITEM, k, new Item(new Item.Properties().setId(k).stacksTo(1)));
+    }
+
+    private static boolean lleva(ServerPlayer p, Item item) {
+        return p.getMainHandItem().is(item) || p.getOffhandItem().is(item);
+    }
 
     private final Map<UUID, Long> ultimoGolpe = new HashMap<>();
     private final Gson gson = new Gson();
@@ -124,8 +141,8 @@ public class Extremo implements ModInitializer {
 
     private void banco(ServerPlayer p) {
         panel(p, "BANCO  •  Saldo: " + p.getAttachedOrElse(SALDO, 0),
-                "Depositar 10|banco depositar 10;Depositar 64|banco depositar 64;"
-                + "Retirar 10|banco retirar 10;Retirar 64|banco retirar 64");
+                "Depositar 10|depositar 10;Depositar 64|depositar 64;"
+                + "Retirar 10|retirar 10;Retirar 64|retirar 64");
     }
 
     private int mover(ServerPlayer p, int n, boolean depositar) {
@@ -155,8 +172,8 @@ public class Extremo implements ModInitializer {
     }
 
     private int enviar(ServerPlayer p, String para) {
-        ItemStack mano = p.getMainHandItem();
-        if (mano.isEmpty()) return decir(p, "Tené en la mano lo que querés enviar");
+        ItemStack mano = p.getMainHandItem().is(CORREO) ? p.getOffhandItem() : p.getMainHandItem();
+        if (mano.isEmpty()) return decir(p, "Poné en la otra mano lo que querés enviar");
         if (!mano.getComponentsPatch().isEmpty()) return decir(p, "No se pueden enviar objetos encantados, usados o con nombre");
         Carta c = new Carta();
         c.para = para.toLowerCase();
@@ -186,10 +203,29 @@ public class Extremo implements ModInitializer {
         return decir(p, total == 0 ? "No tenés correo" : "Recibiste " + total + " paquete(s)");
     }
 
-    private static ServerPlayer yo(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
-        return c.getSource().getPlayerOrException();
+    private void correo(ServerPlayer p) {
+        StringBuilder b = new StringBuilder("Recibir paquetes|recibir");
+        p.level().getServer().getPlayerList().getPlayers().stream()
+                .filter(o -> o != p).limit(6)
+                .forEach(o -> b.append(";Enviar a ").append(o.getName().getString())
+                        .append("|enviar ").append(o.getName().getString()));
+        panel(p, "CORREO", b.toString());
     }
 
+    private void accion(ServerPlayer p, String texto) {
+        String[] partes = texto.split(" ");
+        String dato = partes.length > 1 ? partes[1] : "";
+        switch (partes[0]) {
+            case "comprar" -> comprar(p, Integer.parseInt(dato));
+            case "depositar", "retirar" -> {
+                int n = Integer.parseInt(dato);
+                if (lleva(p, BANCO) && n > 0) mover(p, n, partes[0].equals("depositar"));
+            }
+            case "recibir" -> { if (lleva(p, CORREO)) recibir(p); }
+            case "enviar" -> { if (lleva(p, CORREO)) enviar(p, dato); }
+            default -> {}
+        }
+    }
 
     @Override
     public void onInitialize() {
@@ -200,58 +236,74 @@ public class Extremo implements ModInitializer {
         }
         PayloadTypeRegistry.clientboundPlay().register(Panel.TYPE, Panel.CODEC);
 
-        CommandRegistrationCallback.EVENT.register((d, acceso, entorno) -> {
-            d.register(Commands.literal("nucleo").requires(Commands.hasPermission(new PermissionCheck.Require(new Permission.HasCommandLevel(PermissionLevel.byId(2))))).executes(c -> {
-                ServerPlayer p = yo(c);
-                BlockPos pos = p.blockPosition().relative(p.getDirection(), 2);
+        PayloadTypeRegistry.serverboundPlay().register(Accion.TYPE, Accion.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(Accion.TYPE, (datos, context) -> {
+            try {
+                accion(context.player(), datos.texto());
+            } catch (NumberFormatException | IndexOutOfBoundsException e) {
+                System.err.println("Acción inválida: " + datos.texto());
+            }
+        });
+        CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS).register(salida -> {
+            salida.accept(NUCLEO);
+            salida.accept(VENDEDOR);
+            salida.accept(BANCO);
+            salida.accept(CORREO);
+        });
+
+        UseItemCallback.EVENT.register((player, level, hand) -> {
+            if (level.isClientSide() || player.isSpectator()) return InteractionResult.PASS;
+            ItemStack stack = player.getItemInHand(hand);
+            if (stack.is(BANCO)) banco((ServerPlayer) player);
+            else if (stack.is(CORREO)) correo((ServerPlayer) player);
+            else return InteractionResult.PASS;
+            return InteractionResult.SUCCESS;
+        });
+
+        UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
+            ItemStack stack = player.getItemInHand(hand);
+            boolean nucleo = stack.is(NUCLEO);
+            if (level.isClientSide() || player.isSpectator() || (!nucleo && !stack.is(VENDEDOR))) {
+                return InteractionResult.PASS;
+            }
+            ServerPlayer p = (ServerPlayer) player;
+            BlockPos pos = hit.getBlockPos().relative(hit.getDirection());
+            if (nucleo) {
+                if (datos.vida > 0) {
+                    decir(p, "Ya hay un núcleo colocado");
+                    return InteractionResult.SUCCESS;
+                }
+                if (!p.level().getBlockState(pos).isAir()) return InteractionResult.SUCCESS;
                 p.level().setBlockAndUpdate(pos, Blocks.CRYING_OBSIDIAN.defaultBlockState());
                 datos.dimension = p.level().dimension().toString();
                 datos.x = pos.getX(); datos.y = pos.getY(); datos.z = pos.getZ();
                 datos.vida = 500;
                 guardar();
-                return decir(p, "Núcleo colocado: 500 de vida");
-            }));
-            d.register(Commands.literal("vendedor").requires(Commands.hasPermission(new PermissionCheck.Require(new Permission.HasCommandLevel(PermissionLevel.byId(2))))).executes(c -> {
-                ServerPlayer p = yo(c);
-                var mobs = p.level().getEntitiesOfClass(Mob.class, p.getBoundingBox().inflate(4), m -> true);
-                if (mobs.isEmpty()) return decir(p, "No hay ningún mob cerca");
-                Mob mob = mobs.stream().min(Comparator.comparingDouble(m -> m.distanceToSqr(p))).get();
+                decir(p, "Núcleo colocado: 500 de vida");
+            } else {
+                var tipo = BuiltInRegistries.ENTITY_TYPE
+                        .getOptional(Identifier.fromNamespaceAndPath("minecraft", "villager")).orElseThrow();
+                if (!(tipo.spawn(p.level(), pos, EntitySpawnReason.SPAWN_ITEM_USE) instanceof Mob mob)) {
+                    return InteractionResult.SUCCESS;
+                }
                 mob.setAttached(ES_TIENDA, "si");
                 mob.setNoAi(true);
-                mob.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.RESISTANCE, -1, 4));
+                mob.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, -1, 4));
                 mob.setPersistenceRequired();
                 mob.setCustomName(Component.literal("Tienda"));
                 mob.setCustomNameVisible(true);
-                return decir(p, "Vendedor creado");
-            }));
-            d.register(Commands.literal("comprar").then(
-                    Commands.argument("n", IntegerArgument.integer(0, TIENDA.size() - 1))
-                            .executes(c -> comprar(yo(c), IntegerArgument.getInteger(c, "n")))));
-            d.register(Commands.literal("banco")
-                    .executes(c -> { banco(yo(c)); return 1; })
-                    .then(Commands.literal("depositar").then(Commands.argument("n", IntegerArgument.integer(1, 10000))
-                            .executes(c -> mover(yo(c), IntegerArgument.getInteger(c, "n"), true))))
-                    .then(Commands.literal("retirar").then(Commands.argument("n", IntegerArgument.integer(1, 10000))
-                            .executes(c -> mover(yo(c), IntegerArgument.getInteger(c, "n"), false)))));
-            d.register(Commands.literal("correo")
-                    .executes(c -> {
-                        ServerPlayer p = yo(c);
-                        StringBuilder b = new StringBuilder("Recibir paquetes|correo recibir");
-                        p.level().getServer().getPlayerList().getPlayers().stream()
-                                .filter(o -> o != p).limit(6)
-                                .forEach(o -> b.append(";Enviar a ").append(o.getName().getString())
-                                        .append("|correo enviar ").append(o.getName().getString()));
-                        panel(p, "CORREO", b.toString());
-                        return 1;
-                    })
-                    .then(Commands.literal("recibir").executes(c -> recibir(yo(c))))
-                    .then(Commands.literal("enviar").then(Commands.argument("jugador", StringArgument.word())
-                            .executes(c -> enviar(yo(c), StringArgument.getString(c, "jugador"))))));
+            }
+            if (!p.hasInfiniteMaterials()) stack.shrink(1);
+            return InteractionResult.SUCCESS;
         });
 
         UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
             if (level.isClientSide() || hand != InteractionHand.MAIN_HAND || !entity.hasAttached(ES_TIENDA)) {
                 return InteractionResult.PASS;
+            }
+            if (player.isShiftKeyDown() && player.getMainHandItem().is(VENDEDOR)) {
+                entity.discard();
+                return InteractionResult.SUCCESS;
             }
             StringBuilder b = new StringBuilder();
             for (int i = 0; i < TIENDA.size(); i++) {
