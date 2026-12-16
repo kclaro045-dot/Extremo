@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "extremo",
+  "version": "1.0.0",
+  "name": "Extremo: núcleo, tienda, banco y correo",
+  "environment": "*",
+  "entrypoints": { "main": ["com.extremo.Extremo"], "client": ["com.extremo.Cliente"] },
+  "depends": { "fabricloader": ">=0.20.1", "minecraft": "26.4", "fabric-api": "*", "java": ">=25" }
+}
