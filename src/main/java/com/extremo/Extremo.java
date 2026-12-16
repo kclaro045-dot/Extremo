@@ -218,7 +218,7 @@ public class Extremo implements ModInitializer {
                 Mob mob = mobs.stream().min(Comparator.comparingDouble(m -> m.distanceToSqr(p))).get();
                 mob.setAttached(ES_TIENDA, "si");
                 mob.setNoAi(true);
-                mob.setInvulnerable(true);
+                mob.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.RESISTANCE, -1, 4));
                 mob.setPersistenceRequired();
                 mob.setCustomName(Component.literal("Tienda"));
                 mob.setCustomNameVisible(true);
